@@ -15,6 +15,7 @@ const FONT = 'Times New Roman';
 const TITLE = 'AION: AUTONOMOUS INCIDENT OBSERVATION AND NAVIGATION';
 const TITLE_CASE = 'AION: Autonomous Incident Observation and Navigation';
 const STUDENTS = ['ADITYA BHEKE', 'HARSHAL BHOGAWADE', 'MALHAR BHOI'];
+const EXAM_NO = { 'ADITYA BHEKE': '72331906F', 'HARSHAL BHOGAWADE': '72331908B', 'MALHAR BHOI': '72331910D' };
 const GUIDE = 'Dr. Yogesh Bahendwar';
 const TEXT_W = 8640; // 8.5in - 1.5in - 1in = 6in
 
@@ -220,7 +221,7 @@ function studentTable(size) {
   return new Table({ width: { size: 7000, type: WidthType.DXA }, columnWidths: w, borders: noBorders, alignment: AlignmentType.CENTER,
     rows: STUDENTS.map(n => new TableRow({ children: [
       cell([new Paragraph({ spacing: { after: 40 }, children: [new TextRun({ text: n, font: FONT, size, bold: true })] })], w[0]),
-      cell([new Paragraph({ spacing: { after: 40 }, children: [new TextRun({ text: 'Exam No : _____________', font: FONT, size, bold: true })] })], w[1]),
+      cell([new Paragraph({ spacing: { after: 40 }, children: [new TextRun({ text: `Exam No : ${EXAM_NO[n]}`, font: FONT, size, bold: true })] })], w[1]),
     ] })) });
 }
 

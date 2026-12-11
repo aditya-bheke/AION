@@ -7,6 +7,7 @@ src, out = sys.argv[1], sys.argv[2]
 d = docx.Document(src)
 P = d.paragraphs
 TITLE = 'AION – Autonomous Incident Observation and Navigation'
+EXAM_NO = {'Aditya Bheke': '72331906F', 'Harshal Bhogawade': '72331908B', 'Malhar Bhoi': '72331910D'}
 MEMBERS = [('Aditya Bheke', 'Project Leader', '7620166066'),
            ('Harshal Bhogawade', 'Member', '9373685636'),
            ('Malhar Bhoi', 'Member', '8237832141')]
@@ -103,6 +104,7 @@ for ti in (13, 22):
     t = d.tables[ti]
     for i, (name, _, _) in enumerate(MEMBERS, start=1):
         fill_cell(t.rows[i].cells[0], str(i), size=11, center=True)
+        fill_cell(t.rows[i].cells[1], EXAM_NO[name], size=10, center=True)
         fill_cell(t.rows[i].cells[2], name, size=11, pad=True)
 
 # 6. Weekly schedule: planned milestones (date, remark and signature stay blank)
