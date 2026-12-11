@@ -5,7 +5,7 @@
 | [AION_Report.docx](AION_Report.docx) | Report in Word (ADYPSOE / SPPU 2019-course Project Work-I format) |
 | [AION_Report.pdf](AION_Report.pdf) | PDF render of the same file |
 
-50 pages in total. The chapters and appendices take 37 pages (the format allows 30 to 40). The rest is the cover, the certificate, 8 front-matter pages (i–viii) and 3 pages of references.
+51 pages in total. The chapters and appendices take 37 pages (the format allows 30 to 40). The rest is the cover, the institute certificate, the industry certificate (Source Tech letter), 8 front-matter pages (i–viii) and 3 pages of references.
 
 Before submission:
 - Fill in the Exam No. of each student on the cover and certificate (left blank).

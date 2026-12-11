@@ -292,6 +292,10 @@ const certificate = [
   ...blank(1),
   para('Place : Pune', { noIndent: true, after: 0, line: 240 }),
   para('Date :', { noIndent: true, after: 0, line: 240 }),
+  // Certificate from industry (Source Tech sponsorship letter, 15 October 2026)
+  new Paragraph({ pageBreakBefore: true, alignment: AlignmentType.CENTER, spacing: { after: 0 },
+    children: [new ImageRun({ type: 'png', data: fs.readFileSync(path.join(__dirname, 'src/sponsor_letter.png')),
+      transformation: { width: Math.round(5.9 * 96), height: Math.round(5.9 * 96 * 2000 / 1417) } })] }),
 ];
 
 function fmHeading(t, first) {
@@ -302,7 +306,8 @@ const ack = [
   fmHeading('ACKNOWLEDGEMENT', true),
   para(`It gives us great pleasure in presenting the preliminary project report on “${TITLE_CASE}”.`),
   para(`We would like to take this opportunity to thank our Internal Guide **${GUIDE}** for giving us all the help and guidance we needed. We are really grateful to him for his kind support. His valuable suggestions were very helpful.`),
-  para('We are also grateful to **Dr. Pankaj Agarkar**, Head of Computer Engineering Department, ADYPSOE, Lohegaon, Pune and to our Project Co-ordinator **Dr. Amruta Chitari** for their indispensable support, suggestions and motivation during the entire course of the project.'),
+  para('We are also grateful to **Dr. Pankaj Agarkar**, Head of Computer Engineering Department, ADYPSOE, Lohegaon, Pune and to our Project Co-ordinators **Dr. Amruta Chitari** and **Dr. Anamika Jain** for their indispensable support, suggestions and motivation during the entire course of the project.'),
+  para('We sincerely thank **Source Tech, Pune**, and **Mr. Gokul Subhash Ghate**, Technical Lead, for their non-financial technical support, industry-oriented feedback and mentorship on incident management, observability, testing and deployment practices.'),
   para('We would also be grateful to our Principal **Dr. F. B. Sayyad** who encouraged us and created a healthy environment for all of us to learn in the best possible way.'),
   para('We also thank all the staff members of our college and technicians for their help in making this project a successful one.'),
   ...blank(2),
