@@ -1,5 +1,7 @@
 # AION Project Work Book (2026-27)
 
+**To print:** `AION_Work_Book_PRINT.pdf` contains the work book (73 pages), an Annexure IX divider and the corrected synopsis as the copy of the project proposal (18 pages).
+
 The department's Project Work Book template, with the student entries filled in for AION:
 - Group ID: 42.
 - Project Syndicate: names, roles and phone numbers.
