@@ -1,5 +1,5 @@
 #!/bin/bash
-cd /tmp/claude-0/report/diag
+cd "$(dirname "$0")"
 for f in "$@"; do
   pdflatex -interaction=nonstopmode -halt-on-error $f.tex > $f.log 2>&1 || { echo "FAIL $f"; grep -A3 "^!" $f.log | head -8; continue; }
   pdftoppm -png -r 300 -singlefile $f.pdf $f
