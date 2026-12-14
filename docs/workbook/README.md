@@ -20,4 +20,6 @@ Layout fixes (`fix_layout.py`), applied on top of the template's own design:
 - On the contents page, the "37" page number is moved onto the Annexure IX row.
 - Page 3 field spacing is evened out.
 
-Rebuild: `python3 fill_workbook.py <template.docx> filled.docx && python3 fix_layout.py filled.docx AION_Project_Work_Book.docx` (needs python-docx).
+Rebuild: `python3 fill_workbook.py <template.docx> filled.docx && python3 fix_layout.py filled.docx laid_out.docx && python3 add_guide_name.py laid_out.docx AION_Project_Work_Book.docx` (needs python-docx and lxml).
+
+`add_guide_name.py` writes the internal guide's name (Dr. Yogesh Bahendwar) under every "Name of Internal Guide" / "Internal Guide" field (Semesters I and II) and into "[Name of Guide]". It changes printed pages 15, 18, 21, 22, 23, 27, 30, 33, 36 and 37 only; `../exam/FINAL/5_Work_Book_REPRINT_guide_name_pages.pdf` holds just those pages for reprinting.
