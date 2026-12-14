@@ -12,13 +12,17 @@ from aion.api import serializers as ser
 from aion.db import get_session
 from aion.gitops.repo import GitRepo
 from aion.lifecycle import RERUNNABLE_STATES, InvalidTransition, Status, transition
-from aion.models import (Approval, AuditEvent, CommitSuspect, Deployment, Incident, LogEvent, LogSignature,
+from aion.models import (utcnow, AITask, Approval, AuditEvent, CommitSuspect, Deployment, Incident, LogEvent, LogSignature,
                          PatchProposal, RCAReport, Service, ValidationRun)
-from aion.pipeline.worker import enqueue_deploy, enqueue_pipeline, worker
+from aion.pipeline.worker import enqueue_deploy, enqueue_pipeline, enqueue_rollback, worker
 from aion.remediation.service import worktree_path
-from aion.schemas import ActorIn, DecisionIn
+from aion.config import settings
+from aion.integrations.github_flow import ci_gate, latest_pr, refresh_pull_request
+from aion.schemas import DecisionIn
+from aion.security import Principal, require_role
 
-router = APIRouter(prefix="/api/incidents", tags=["incidents"])
+# Every incident endpoint requires a signed-in user; decisions need stronger roles.
+router = APIRouter(prefix="/api/incidents", tags=["incidents"], dependencies=[Depends(require_role("viewer"))])
 
 
 def _incident_or_404(session: Session, incident_id: int) -> Incident:
@@ -46,6 +50,15 @@ def list_incidents(status: str | None = None, limit: int = 100, session: Session
 def get_incident(incident_id: int, session: Session = Depends(get_session)):
     inc = _incident_or_404(session, incident_id)
     svc = session.get(Service, inc.service_id)
+    pr = latest_pr(session, inc.id)
+    # Refresh from GitHub while CI is running, and after deployment until GitHub reports the PR
+    # merged (GitHub detects the fast-forward asynchronously).
+    if pr and pr.state == "open" and (pr.ci_state in ("none", "pending") or inc.status in ("resolved", "rolled_back")) and (
+            pr.ci_checked_at is None or (utcnow() - pr.ci_checked_at).total_seconds() > settings.github_poll_seconds):
+        session.commit()
+        refresh_pull_request(pr.id)   # GitHub Actions status, fetched lazily while someone is looking
+        session.expire_all()
+        pr = latest_pr(session, inc.id)
     rca = session.scalar(select(RCAReport).where(RCAReport.incident_id == inc.id).order_by(RCAReport.id.desc()))
     patches = session.scalars(select(PatchProposal).where(PatchProposal.incident_id == inc.id)
                               .order_by(PatchProposal.id)).all()
@@ -67,7 +80,15 @@ def get_incident(incident_id: int, session: Session = Depends(get_session)):
         "approvals": [ser.approval(a) for a in approvals],
         "deployments": [ser.deployment(d) for d in deployments],
         "audit": [ser.audit_event(a) for a in audit_rows],
-        "job_running": any(k in worker.busy_keys() for k in (f"incident-{inc.id}", f"deploy-{inc.id}")),
+        "pull_request": None if pr is None else {
+            "number": pr.number, "url": pr.url, "repo": pr.repo, "branch": pr.branch, "head_sha": pr.head_sha,
+            "state": pr.state, "ci_state": pr.ci_state, "ci_runs": pr.ci_runs, "patch_id": pr.patch_id,
+            "required": settings.require_github_ci},
+        "ai_tasks": [{"task_id": t.id, "purpose": t.purpose, "status": t.status, "agent": t.agent,
+                      "created_at": ser._ts(t.created_at)}
+                     for t in session.scalars(select(AITask).where(AITask.incident_id == inc.id).order_by(AITask.id))],
+        "job_running": any(k in worker.busy_keys() for k in (f"incident-{inc.id}", f"deploy-{inc.id}",
+                                                                  f"rollback-{inc.id}")),
     }
 
 
@@ -97,56 +118,92 @@ def incident_logs(incident_id: int, limit: int = 20, session: Session = Depends(
             "raw_events_in_window": sum(c["count"] for c in clusters)}
 
 
+def approvals_for(session: Session, patch: PatchProposal) -> list[Approval]:
+    """Approvals recorded for exactly this patch commit."""
+    return session.scalars(select(Approval).where(Approval.patch_id == patch.id, Approval.decision == "approved",
+                                                  Approval.commit_sha == patch.commit_sha)).all()
+
+
 @router.post("/{incident_id}/rerun")
-def rerun(incident_id: int, body: ActorIn, session: Session = Depends(get_session)):
+def rerun(incident_id: int, session: Session = Depends(get_session),
+          user: Principal = Depends(require_role("engineer"))):
     inc = _incident_or_404(session, incident_id)
     if inc.status != Status.DETECTED.value and Status(inc.status) not in RERUNNABLE_STATES:
         raise HTTPException(409, f"Cannot re-run the pipeline from state {inc.status!r}")
-    audit.record(session, "pipeline_rerun_requested", f"human:{body.actor}", incident_id=inc.id)
+    audit.record(session, "pipeline_rerun_requested", user.actor, incident_id=inc.id)
     session.commit()
     enqueue_pipeline(inc.id)
     return {"queued": True}
 
 
 @router.post("/{incident_id}/approve")
-def approve(incident_id: int, body: DecisionIn, session: Session = Depends(get_session)):
+def approve(incident_id: int, body: DecisionIn, session: Session = Depends(get_session),
+            user: Principal = Depends(require_role("approver"))):
     inc = _incident_or_404(session, incident_id)
     if inc.status != Status.AWAITING_APPROVAL.value:
         raise HTTPException(409, f"Only incidents awaiting approval can be approved (current: {inc.status})")
     patch = _latest_passed_patch(session, inc.id)
     if patch is None or not patch.commit_sha:
         raise HTTPException(409, "No validated patch to approve")
-    # The approval is bound to the exact commit SHA that was validated.
+    blocked = ci_gate(session, inc.id, patch)
+    if blocked:
+        raise HTTPException(409, blocked)
+    existing = approvals_for(session, patch)
+    if any(a.approver == user.name for a in existing):
+        raise HTTPException(409, "You have already approved this patch; a different approver is required")
+    # The approval is bound to the exact commit SHA that was validated, and to the signed-in user.
     session.add(Approval(incident_id=inc.id, patch_id=patch.id, commit_sha=patch.commit_sha, decision="approved",
-                         approver=body.approver, comment=body.comment))
-    transition(session, inc, Status.APPROVED, f"human:{body.approver}", patch_id=patch.id, commit=patch.commit_sha,
-               comment=body.comment)
-    return {"status": inc.status}
+                         approver=user.name, comment=body.comment))
+    session.flush()
+    count = len(existing) + 1
+    if count < settings.required_approvals:
+        audit.record(session, "approval_recorded", user.actor, incident_id=inc.id, patch_id=patch.id,
+                     commit=patch.commit_sha, comment=body.comment,
+                     progress=f"{count} of {settings.required_approvals} approvals")
+        return {"status": inc.status, "approvals": count, "required": settings.required_approvals}
+    transition(session, inc, Status.APPROVED, user.actor, patch_id=patch.id, commit=patch.commit_sha,
+               comment=body.comment, approvals=count)
+    return {"status": inc.status, "approvals": count, "required": settings.required_approvals}
 
 
 @router.post("/{incident_id}/deploy")
-def deploy(incident_id: int, body: ActorIn, session: Session = Depends(get_session)):
+def deploy(incident_id: int, session: Session = Depends(get_session),
+           user: Principal = Depends(require_role("approver"))):
     inc = _incident_or_404(session, incident_id)
     if inc.status != Status.APPROVED.value:
         raise HTTPException(409, f"Deployment requires an approved incident (current: {inc.status})")
-    transition(session, inc, Status.DEPLOYING, f"human:{body.actor}")
+    transition(session, inc, Status.DEPLOYING, user.actor)
     session.commit()
-    enqueue_deploy(inc.id)
+    enqueue_deploy(inc.id, user.actor)
+    return {"status": inc.status}
+
+
+@router.post("/{incident_id}/rollback")
+def rollback(incident_id: int, body: DecisionIn, session: Session = Depends(get_session),
+             user: Principal = Depends(require_role("approver"))):
+    """Revert a deployed AION fix (a production change, so it needs an approver)."""
+    inc = _incident_or_404(session, incident_id)
+    if inc.status not in (Status.RESOLVED.value, Status.DEPLOY_FAILED.value):
+        raise HTTPException(409, f"Only resolved or failed deployments can be rolled back (current: {inc.status})")
+    transition(session, inc, Status.ROLLING_BACK, user.actor, comment=body.comment)
+    session.commit()
+    enqueue_rollback(inc.id, user.actor)
     return {"status": inc.status}
 
 
 @router.post("/{incident_id}/reject")
-def reject(incident_id: int, body: DecisionIn, session: Session = Depends(get_session)):
+def reject(incident_id: int, body: DecisionIn, session: Session = Depends(get_session),
+           user: Principal = Depends(require_role("approver"))):
     inc = _incident_or_404(session, incident_id)
     patch = session.scalar(select(PatchProposal).where(PatchProposal.incident_id == inc.id)
                            .order_by(PatchProposal.id.desc()))
     try:
-        transition(session, inc, Status.REJECTED, f"human:{body.approver}", comment=body.comment)
+        transition(session, inc, Status.REJECTED, user.actor, comment=body.comment)
     except InvalidTransition as exc:
         raise HTTPException(409, str(exc))
     if patch and patch.commit_sha:
         session.add(Approval(incident_id=inc.id, patch_id=patch.id, commit_sha=patch.commit_sha, decision="rejected",
-                             approver=body.approver, comment=body.comment))
+                             approver=user.name, comment=body.comment))
     # Clean up the isolated worktrees of this incident (branches are kept for the record).
     svc = session.get(Service, inc.service_id)
     for p in session.scalars(select(PatchProposal).where(PatchProposal.incident_id == inc.id)):

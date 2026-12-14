@@ -199,6 +199,144 @@ class Approval(Base):
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
 
 
+class User(Base):
+    """A person who can sign in to AION. Roles: viewer < engineer < approver < admin."""
+
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(100), unique=True)
+    display_name: Mapped[str] = mapped_column(String(200), default="")
+    role: Mapped[str] = mapped_column(String(20))
+    password_hash: Mapped[str] = mapped_column(String(300))
+    active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class UserSession(Base):
+    """A login session. Only a SHA-256 hash of the bearer token is stored."""
+
+    __tablename__ = "user_sessions"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    expires_at: Mapped[datetime]
+    revoked: Mapped[bool] = mapped_column(default=False)
+
+
+class AIProviderConfig(Base):
+    """The AI provider chosen in the dashboard (single row). Overrides backend/.env when present."""
+
+    __tablename__ = "ai_provider_config"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    preset: Mapped[str] = mapped_column(String(40))          # e.g. "anthropic", "openai", "ollama", "mcp"
+    kind: Mapped[str] = mapped_column(String(30))            # "none" | "anthropic" | "openai_compat" | "mcp"
+    model: Mapped[str] = mapped_column(String(200), default="")
+    base_url: Mapped[str] = mapped_column(String(500), default="")
+    api_key_encrypted: Mapped[Optional[str]] = mapped_column(Text, nullable=True)   # Fernet token
+    api_key_hint: Mapped[str] = mapped_column(String(20), default="")
+    effort: Mapped[str] = mapped_column(String(20), default="high")
+    updated_by: Mapped[str] = mapped_column(String(100), default="")
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow, onupdate=utcnow)
+
+
+class AITask(Base):
+    """A model call handed to an external AI agent through the MCP connector.
+
+    The pipeline writes the exact system prompt, user prompt and JSON schema it would
+    have sent to an API; a connected agent claims the task and submits JSON; the
+    pipeline then validates and grounds that answer exactly as it would an API reply.
+    """
+
+    __tablename__ = "ai_tasks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    incident_id: Mapped[Optional[int]] = mapped_column(ForeignKey("incidents.id"), nullable=True, index=True)
+    purpose: Mapped[str] = mapped_column(String(60))          # schema name: RCAOutput / PatchOutput / ...
+    system_prompt: Mapped[str] = mapped_column(Text)
+    prompt: Mapped[str] = mapped_column(Text)
+    json_schema: Mapped[dict] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)  # pending|claimed|answered|expired
+    agent: Mapped[str] = mapped_column(String(100), default="")
+    response: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    claimed_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    answered_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+
+
+class ServiceGitHub(Base):
+    """Links a monitored service to its GitHub repository (owner/name)."""
+
+    __tablename__ = "service_github"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    service_id: Mapped[int] = mapped_column(ForeignKey("services.id"), unique=True)
+    repo: Mapped[str] = mapped_column(String(200))
+
+
+class PullRequest(Base):
+    """The GitHub pull request opened for a validated patch, and its GitHub Actions status."""
+
+    __tablename__ = "pull_requests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    incident_id: Mapped[int] = mapped_column(ForeignKey("incidents.id"), index=True)
+    patch_id: Mapped[int] = mapped_column(ForeignKey("patch_proposals.id"))
+    repo: Mapped[str] = mapped_column(String(200))
+    number: Mapped[int] = mapped_column(Integer)
+    url: Mapped[str] = mapped_column(String(500))
+    branch: Mapped[str] = mapped_column(String(200))
+    head_sha: Mapped[str] = mapped_column(String(64))
+    state: Mapped[str] = mapped_column(String(20), default="open")        # open | merged | closed
+    ci_state: Mapped[str] = mapped_column(String(20), default="none")     # none | pending | success | failure
+    ci_runs: Mapped[list] = mapped_column(JSON, default=list)
+    ci_checked_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class NotificationChannel(Base):
+    """Where to send notifications (Slack / Discord incoming webhook, or a generic JSON webhook)."""
+
+    __tablename__ = "notification_channels"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(20))                 # slack | discord | webhook
+    url_encrypted: Mapped[str] = mapped_column(Text)              # webhook URLs are secrets (Fernet)
+    url_hint: Mapped[str] = mapped_column(String(80), default="")
+    events: Mapped[list] = mapped_column(JSON, default=list)
+    enabled: Mapped[bool] = mapped_column(default=True)
+    created_by: Mapped[str] = mapped_column(String(100), default="")
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class NotificationDelivery(Base):
+    """One attempt to deliver one event to one channel (the notifier's log)."""
+
+    __tablename__ = "notification_deliveries"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    channel_id: Mapped[int] = mapped_column(ForeignKey("notification_channels.id"), index=True)
+    audit_event_id: Mapped[int] = mapped_column(ForeignKey("audit_events.id"))
+    event: Mapped[str] = mapped_column(String(40))
+    incident_id: Mapped[Optional[int]] = mapped_column(nullable=True)
+    status: Mapped[str] = mapped_column(String(20))               # sent | failed
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class NotifierCursor(Base):
+    """Outbox cursor: the last audit event the notifier has processed (single row)."""
+
+    __tablename__ = "notifier_cursor"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    last_audit_id: Mapped[int] = mapped_column(Integer, default=0)
+
+
 class AuditEvent(Base):
     """Append-only audit trail. No API exists to update or delete rows."""
 

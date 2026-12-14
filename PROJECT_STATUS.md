@@ -7,7 +7,7 @@ _Last updated: 2026-10-04_
 
 | | |
 |---|---|
-| Backend tests | 44 passing (`cd backend; .venv\Scripts\python -m pytest -q`, ~30 s) |
+| Backend tests | 86 passing (incl. real Docker sandbox test when Docker Desktop is running) (`cd backend; .venv\Scripts\python -m pytest -q`, ~30 s) |
 | Live demo | verified: incident detected → awaiting approval in ~4 s; approve + deploy → verified + resolved in ~2 s |
 | AI mode on this machine | local LLM: Ollama + qwen2.5-coder:7b (on D:), via `backend/.env`; start it with `scripts\start-ollama.ps1` |
 | Evaluation (4 scenarios) | heuristic: 4/4 reach approval gate, RCA 3/3 · local LLM: 3/4, RCA 2/3 (AI patches fail validation; revert fallback rescues 2) — `docs/EVALUATION.md` |
@@ -25,21 +25,32 @@ _Last updated: 2026-10-04_
 - Deployment: preflight checks, fast-forward merge, verification of running commit + replay on production.
 - Audit trail; React dashboard; demo service + GitOps controller; documentation system.
 - Phase 2: local LLM (portable Ollama on D:), 4 bug scenarios, evaluation harness + results, dependency-overlap correlation signal, indentation-only edit repair, revert fallback after failed AI patches.
+- Phase 6: notifications (Slack, Discord, webhook; outbox notifier; admin UI; delivery log) and Insights metrics page.
+- Phase 5 (part 2): GitHub pull requests for validated fixes, GitHub Actions as an approval/deploy gate, fast-forward deployment to GitHub `main`, demo history pushed to GitHub.
+- Phase 5 (part 1): manual and automatic rollback (`rolling_back` / `rolled_back` states, revert commit, runtime verification).
+- Phase 4: AI provider chosen in the dashboard with encrypted API keys and presets (Claude, OpenAI, Groq, OpenRouter, Gemini, Ollama, LM Studio, custom); MCP connector (`python -m aion.mcp_server`, agent token, task bridge, no approve/deploy tools); pipeline no longer holds a DB write lock during model calls.
+- Phase 3: sign-in with roles (viewer/engineer/approver/admin), PBKDF2 passwords, hashed session tokens, login lockout, service token for machine clients, optional two-person approval, approver identity from the session; secret/PII redaction before prompting; fail-closed Docker sandbox for validation; admin CLI.
 
 ## Currently being worked on
-Nothing in progress. **Phase 2 (real AI + evaluation) is complete** — see `docs/EVALUATION.md`. Next suggested: compare with Claude, then Phase 3 (authentication, sandboxed validation, secret redaction).
+**Phase 6 — operations & reporting: complete.** Slack/Discord/webhook notifications (outbox pattern on the audit trail, encrypted webhook URLs, delivery log) and an Insights page (MTTD, time to validated fix, decision time, deploy time, MTTR, outcome rates). Verified live: a local webhook received *new incident → fix ready → deployed* with links; Insights showed MTTD 9.5 s, time to fix 4.4 s, MTTR 16.8 s for that run.
+
+**Phase 5 — safer production changes: complete.** (1) Manual and automatic rollback. (2) GitHub: each validated fix becomes a pull request; GitHub Actions on the PR must pass before approval and deployment; deploying fast-forwards GitHub `main` to the validated commit and GitHub marks the PR merged. Both verified live (PR #1 on `aditya-bheke/aion-demo-orders-service`).
+
+**Phase 4 — AI connectivity: complete.** Choose the AI from the dashboard: API-key providers (Claude, OpenAI, Groq, OpenRouter, Gemini, custom), local LLMs (Ollama, LM Studio) or the **MCP connector** (an AI app such as Claude Code answers AION's analysis tasks). Verified live: an AI connected over MCP produced the root cause and a fix that passed all validation; a human approved and deployed it. Details: `docs/logs/2026-10-05-07-phase4-ai-connectivity.md`.
+
+**Phase 3 — security hardening: complete.** Docker sandbox verified live (image `aion-sandbox:py310`, evaluation 4/4 with every validation step inside containers). Login + roles, service token, two-person rule, prompt redaction and the Docker sandbox are implemented and tested. Remaining: build the sandbox image and run the real-container test once Docker Desktop's disk image is moved to D: (`scripts\build-sandbox.ps1`). Details: `docs/logs/2026-10-04-06-phase3-security.md`.
 
 ## Known bugs
 - None open. Four bugs found during live testing were fixed (see `docs/logs/2026-10-04-03-…`).
 
 ## Known limitations
-- No authentication: anyone who can reach the API can approve (server binds to 127.0.0.1).
-- AI-generated code runs on the host during validation (separate process, timeouts) — no container sandbox.
+- No SSO/MFA (local accounts); login lockout is per username and in memory.
+- Validation runs on the host unless `AION_SANDBOX=docker` is set (the sandbox image must be built first).
 - Python stack traces only; logs-only detection with fixed thresholds; hand-tuned correlation weights.
 - Staging/production are local processes; replay covers GET/HEAD requests only.
 - Single worker thread; SQLite; no schema migrations (delete `workspace/aion.db` after model changes).
 - No automatic rollback.
-- Logs may contain sensitive data and are included in prompts when an external LLM is configured.
+- Prompt redaction is pattern-based (secrets, e-mails, phones, cards); names/addresses are not detected.
 Full list: `docs/ROADMAP.md`.
 
 ## Important technical decisions (summary — full reasoning in `docs/DECISIONS.md`)
@@ -47,8 +58,8 @@ Modular monolith (FastAPI + SQLite/SQLAlchemy + React/Vite) · in-process single
 
 ## What remains
 0. (Optional) Run the evaluation with Claude for a stronger-model comparison.
-1. Authentication and approver roles (optionally two-person approval).
-2. Container sandbox for validation; secret/PII redaction before prompting.
+1. ~~Authentication and approver roles~~ ✔ Phase 3 · ~~Container sandbox~~ ✔ (needs Docker) · ~~Redaction~~ ✔
+2. OIDC single sign-on + MFA for shared deployments.
 3. Real CI integration (GitHub Actions) and PR-based fixes.
 4. Rollback (manual one-click, then automatic on failed verification); canary deployments.
 5. Metrics-based detection; more languages (Java, Node.js).
@@ -61,8 +72,11 @@ Modular monolith (FastAPI + SQLite/SQLAlchemy + React/Vite) · in-process single
 # one-time
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 
+# one-time: create your account (asks for a password)
+backend\.venv\Scripts\python -m aion.cli users add <your-name> --role admin
+
 # terminal 1
-cd backend; .venv\Scripts\python -m aion          # dashboard: http://127.0.0.1:8000
+cd backend; .venv\Scripts\python -m aion          # dashboard: http://127.0.0.1:8000 - sign in
 
 # terminal 2
 backend\.venv\Scripts\python demo\run_demo.py --fresh

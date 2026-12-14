@@ -21,14 +21,17 @@ from aion import audit
 from aion.ai.context import build_evidence_pack, failing_request_samples
 from aion.ai.providers.base import LLMError
 from aion.ai.providers.factory import get_provider
+from aion.ai.providers.mcp_bridge import current_incident
+from aion.ai.redact import redact_pack
 from aion.ai.rca import RCAOutput, ground, run_heuristic_rca, run_llm_rca
 from aion.config import settings
 from aion.db import session_scope
 from aion.gitops.correlation import DeploymentInfo, correlate
 from aion.gitops.repo import GitRepo
 from aion.lifecycle import Status, transition
-from aion.models import CommitSuspect, Deployment, Incident, LogEvent, PatchProposal, RCAReport, Service, ValidationRun, utcnow
-from aion.remediation.service import create_patch
+from aion.models import PullRequest, CommitSuspect, Deployment, Incident, LogEvent, PatchProposal, RCAReport, Service, ValidationRun, utcnow
+from aion.integrations.github_flow import open_pull_request, refresh_pull_request
+from aion.remediation.service import create_patch, worktree_path
 from aion.validation.runner import ValidationRunner, ValidationTarget
 
 log = logging.getLogger("aion.pipeline")
@@ -64,6 +67,7 @@ def _feedback_from(steps: list[dict[str, Any]]) -> str:
 
 def run_pipeline(incident_id: int) -> None:
     try:
+        current_incident.set(incident_id)  # lets MCP tasks show which incident they belong to
         _run(incident_id)
     except Exception as exc:  # record, never crash the worker thread
         log.exception("pipeline crashed for incident %s", incident_id)
@@ -115,7 +119,16 @@ def _run(incident_id: int) -> None:
 
         # ---- Stage 2: root-cause analysis ---------------------------------------------
         pack = build_evidence_pack(session, incident, service, repo, corr)
+        if settings.redact_prompts:
+            # Secrets/PII are masked before the pack is shown to any model; the stored pack is
+            # exactly what the model saw, and `redactions` records what was masked.
+            pack, redactions = redact_pack(pack)
+            pack["redactions"] = redactions
         repo_files = set(repo.ls_files(corr.analysed_revision))
+        # Commit before calling the model: a model call can take minutes (local LLM, an MCP
+        # agent), and SQLite allows one writer - an open write transaction here would block
+        # the log collector and the MCP task queue for the whole call.
+        session.commit()
         if provider:
             try:
                 result = run_llm_rca(provider, pack)
@@ -214,6 +227,9 @@ def _run(incident_id: int) -> None:
             if passed:
                 transition(session, incident, Status.AWAITING_APPROVAL, "system:pipeline", patch_id=patch.id,
                            note="Validated patch is ready. Production deployment requires human approval.")
+                session.commit()
+                # If the service is linked to GitHub: push the branch, open a PR, let Actions run.
+                open_pull_request(incident_id, patch_id)
                 return
             feedback = _feedback_from(steps)
             if not last:
@@ -223,10 +239,12 @@ def _run(incident_id: int) -> None:
             return
 
 
-def run_deploy(incident_id: int) -> None:
+def run_deploy(incident_id: int, deployed_by: str = "human:unknown") -> None:
     """Deploy the approved patch. Only reachable from state DEPLOYING (set by the human-approval API)."""
     from aion.deploy.deployer import DeploymentBlocked, deploy
 
+    auto = False  # set when the fix reached production but failed verification
+    pr_id = None
     with session_scope() as session:
         incident = session.get(Incident, incident_id)
         service = session.get(Service, incident.service_id)
@@ -238,7 +256,7 @@ def run_deploy(incident_id: int) -> None:
                 raise DeploymentBlocked(f"Incident is in state {incident.status!r}, not 'deploying'")
             if patch is None:
                 raise DeploymentBlocked("No validated patch found")
-            outcome = deploy(session, incident, service, patch)
+            outcome = deploy(session, incident, service, patch, deployed_by)
         except DeploymentBlocked as exc:
             audit.record(session, "deployment_blocked", "system:deployer", incident_id=incident_id, reason=str(exc))
             incident.pipeline_error = f"Deployment blocked: {exc}"
@@ -257,6 +275,52 @@ def run_deploy(incident_id: int) -> None:
                      commit=patch.commit_sha, message=outcome.message, checks=outcome.verification)
         if outcome.success:
             transition(session, incident, Status.RESOLVED, "system:deployer", deployment_id=outcome.deployment_id)
+            pr = session.scalar(select(PullRequest).where(PullRequest.incident_id == incident_id)
+                                .order_by(PullRequest.id.desc()))
+            pr_id = pr.id if pr else None
+            # The fix is on the production branch now; its isolated checkouts are no longer needed.
+            for p in session.scalars(select(PatchProposal).where(PatchProposal.incident_id == incident_id)):
+                GitRepo(service.repo_path).remove_worktree(worktree_path(service, incident_id, p.attempt))
         else:
             incident.pipeline_error = outcome.message
             transition(session, incident, Status.DEPLOY_FAILED, "system:deployer", reason=outcome.message)
+            # The fix reached production but production does not verify: restore the version that
+            # was running before (the state humans had accepted), unless disabled.
+            if settings.auto_rollback and outcome.deployment_id is not None:
+                transition(session, incident, Status.ROLLING_BACK, "system:deployer",
+                           reason="automatic rollback after failed production verification")
+                session.commit()
+                auto = True
+    if auto:
+        run_rollback(incident_id, "system:auto-rollback")
+    elif pr_id is not None:
+        refresh_pull_request(pr_id)  # GitHub now reports the PR as merged
+
+
+def run_rollback(incident_id: int, actor: str) -> None:
+    """Revert the deployed AION fix. Only reachable from state ROLLING_BACK."""
+    from aion.deploy.deployer import DeploymentBlocked, rollback
+
+    with session_scope() as session:
+        incident = session.get(Incident, incident_id)
+        service = session.get(Service, incident.service_id)
+        if incident.status != Status.ROLLING_BACK.value:
+            audit.record(session, "rollback_blocked", "system:deployer", incident_id=incident_id,
+                         reason=f"incident is {incident.status}")
+            return
+        try:
+            outcome = rollback(session, incident, service, actor)
+        except (DeploymentBlocked, Exception) as exc:  # any failure leaves a clear, re-runnable state
+            log.exception("rollback failed for incident %s", incident_id)
+            incident.pipeline_error = f"Rollback failed: {exc}"
+            audit.record(session, "rollback_failed", "system:deployer", incident_id=incident_id, error=str(exc)[:500])
+            transition(session, incident, Status.ERROR, "system:deployer", reason=f"rollback failed: {str(exc)[:200]}")
+            return
+        audit.record(session, "rollback_completed" if outcome.success else "rollback_verification_failed",
+                     actor, incident_id=incident_id, deployment_id=outcome.deployment_id, message=outcome.message)
+        if outcome.success:
+            incident.pipeline_error = None
+            transition(session, incident, Status.ROLLED_BACK, "system:deployer", deployment_id=outcome.deployment_id)
+        else:
+            incident.pipeline_error = outcome.message
+            transition(session, incident, Status.ERROR, "system:deployer", reason=outcome.message)

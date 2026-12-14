@@ -28,7 +28,7 @@ Format of each entry: Context → Options → Decision → Reason → Trade-offs
 | [D-20](#d-20-bounded-generate-validate-repair-loop) | Bounded generate-validate-repair loop | Program repair | Accepted |
 | [D-21](#d-21-human-approval-as-a-state-machine-gate-bound-to-a-commit-sha) | Human approval as a state-machine gate bound to a commit SHA | Safety | Accepted |
 | [D-22](#d-22-gitops-style-deployment-with-post-deploy-verification) | GitOps-style deployment + post-deploy verification | Deployment | Accepted |
-| [D-23](#d-23-no-authentication-in-the-mvp) | No authentication in the MVP | Security | Accepted (known risk) |
+| [D-23](#d-23-no-authentication-in-the-mvp) | No authentication in the MVP | Security | Superseded by D-31 |
 | [D-24](#d-24-append-only-audit-table) | Append-only audit table | Audit | Accepted |
 | [D-25](#d-25-a-real-demo-service-with-synthetic-git-history) | Real demo service with synthetic git history | Demo | Accepted |
 | [D-26](#d-26-intentionally-not-in-the-mvp) | Intentionally NOT in the MVP | Scope | Accepted |
@@ -36,6 +36,15 @@ Format of each entry: Context → Options → Decision → Reason → Trade-offs
 | [D-28](#d-28-local-llm-via-portable-ollama-on-d-with-a-12k-context-window) | Local LLM via portable Ollama on D:, 12k context | AI / Infrastructure | Accepted |
 | [D-29](#d-29-indentation-only-repair-of-ai-edits) | Indentation-only repair of AI edits | Program repair | Accepted |
 | [D-30](#d-30-revert-fallback-after-failed-ai-patches) | Revert fallback after failed AI patches | Program repair | Accepted |
+| [D-31](#d-31-local-accounts-with-roles-hashed-session-tokens-and-a-service-token) | Local accounts, roles, hashed session tokens, service token | Security | Accepted |
+| [D-32](#d-32-redact-secrets-and-personal-data-before-prompting) | Redact secrets and personal data before prompting | Security / AI | Accepted |
+| [D-33](#d-33-fail-closed-docker-sandbox-for-validating-ai-written-code) | Fail-closed Docker sandbox for AI-written code | Security / Validation | Accepted |
+| [D-34](#d-34-choose-the-ai-provider-in-the-dashboard-with-encrypted-api-keys) | AI provider chosen in the dashboard, encrypted API keys | AI / Security | Accepted |
+| [D-35](#d-35-mcp-connector-external-ai-agents-answer-aions-model-calls-as-tasks) | MCP connector: external AI agents answer model calls as tasks | AI / Integration | Accepted |
+| [D-36](#d-36-rollback-by-revert-commit-manual-and-automatic) | Rollback by revert commit (manual and automatic) | Deployment | Accepted |
+| [D-37](#d-37-github-pull-requests-and-actions-as-an-extra-ci-gate) | GitHub pull requests + Actions as an extra CI gate | CI/CD | Accepted |
+| [D-38](#d-38-notifications-via-the-outbox-pattern-on-the-audit-trail) | Notifications via the outbox pattern on the audit trail | Operations | Accepted |
+| [D-39](#d-39-incident-metrics-computed-from-recorded-timestamps) | Incident metrics computed from recorded timestamps | Operations / Evaluation | Accepted |
 
 ---
 
@@ -596,7 +605,7 @@ In GitOps, the production branch *is* the desired state and a controller (Argo C
 # Decision: D-23 No authentication in the MVP
 
 Date: 2026-10-04
-Status: Accepted (known risk)
+Status: Superseded by D-31 (Phase 3)
 Area: Security
 
 ## Context
@@ -774,3 +783,260 @@ Rollback-first is standard incident practice: restore service, then fix properly
 
 ## Future Reconsideration
 Offer the revert alongside a failed-but-promising AI fix so the reviewer can choose.
+
+---
+
+# Decision: D-31 Local accounts with roles, hashed session tokens and a service token
+
+Date: 2026-10-04
+Status: Accepted (supersedes D-23)
+Area: Security
+
+## Context
+In the MVP anyone who could reach the API could approve and deploy by typing a name. Human approval is only meaningful if the human is authenticated and authorised.
+
+## Options Considered
+- A. External identity provider (OIDC: Keycloak, Azure AD, Google) — the production answer, but needs infrastructure and accounts.
+- B. JWTs (stateless signed tokens) — cannot be revoked before expiry without extra machinery.
+- C. Local user accounts, salted PBKDF2 password hashes, random opaque session tokens stored only as SHA-256 hashes, role-based access control; a separate shared service token for machine clients.
+
+## Decision
+C (`aion/security.py`, `api/auth.py`, `aion/cli.py`).
+- Roles (ordered): **viewer** (read) < **engineer** (+ re-run investigations) < **approver** (+ approve / reject / deploy) < **admin** (+ machine endpoints). Endpoints declare `Depends(require_role(...))`.
+- Passwords: PBKDF2-HMAC-SHA256, 16-byte random salt, 600,000 iterations (OWASP), constant-time comparison; minimum 10 characters; set only via the CLI (`python -m aion.cli users add`, interactive, not echoed).
+- Sessions: 256-bit random bearer token returned once; the DB stores only its SHA-256; expiry 12 h; logout revokes; disabling a user kills its sessions immediately.
+- Brute force: 5 failed logins per username in 15 minutes → HTTP 429. Unknown usernames are checked against a dummy hash of equal cost (no timing oracle for which users exist).
+- Approver identity comes from the session, never from the request body; audit actor = `human:<username>`; the deployment record names the person who pressed deploy.
+- Optional **two-person rule** (`AION_REQUIRED_APPROVALS=2`): distinct approvers; the same person cannot approve twice; the deployer re-checks the count independently.
+- Machine clients (log shippers, CI, demo) use `AION_SERVICE_TOKEN` for `POST /api/services | /api/deployments | /api/ingest`; user accounts (except admin) cannot call them, and the service token cannot approve.
+- The dashboard keeps the token in `sessionStorage` (cleared when the tab closes).
+
+## Reason
+Demonstrable without external infrastructure, standard-library only, and every mechanism is an industry pattern that can be explained (salted slow hashing, hashed opaque tokens, RBAC, separation of duties).
+
+## Trade-offs
+− No SSO/MFA; user management via CLI only. `sessionStorage` is readable by scripts on the page (mitigated: the dashboard loads no third-party scripts).
+− Lockout is in memory (resets on restart) and per username (not per IP).
+
+## Future Reconsideration
+OIDC login (MFA comes with the identity provider) for any shared deployment; per-IP rate limiting at a reverse proxy.
+
+---
+
+# Decision: D-32 Redact secrets and personal data before prompting
+
+Date: 2026-10-04
+Status: Accepted
+Area: Security / AI
+
+## Context
+Evidence packs contain log text, request query strings, stack traces, diffs and source code. With a hosted LLM this leaves the machine. Logs routinely contain e-mails, phone numbers, tokens and sometimes passwords or card numbers.
+
+## Options Considered
+- A. Use only local models (avoids the transfer, not the risk in general; limits model choice).
+- B. ML-based PII detection (e.g. Presidio) — heavier dependency, harder to explain.
+- C. Deterministic pattern-based redaction with two profiles, applied to everything sent to the model, with counts recorded.
+
+## Decision
+C (`aion/ai/redact.py`).
+- **log** profile (log templates, error messages, request queries, test output): private keys, JWTs, bearer tokens, known API-key formats (AWS, GitHub, OpenAI, Anthropic, Slack, Google), values of `password=` / `secret=` / `api_key=` style pairs (key kept, value masked), e-mails, Indian phone numbers, Luhn-valid card numbers.
+- **code** profile (diffs, source, tests): only the high-confidence secret formats — broad PII patterns would alter code that the model must quote exactly in search/replace edits.
+- Git SHAs, order ids and amounts are deliberately not matched (tested).
+- The stored evidence pack is the redacted one (exactly what the model saw) with `redactions` counts, shown in the dashboard. `AION_REDACT_PROMPTS=true` by default.
+
+## Trade-offs
+− Pattern-based: misses unusual formats (names, addresses). False positives on 10-digit numbers starting 6–9 are possible.
+− A secret hard-coded in a file being edited is masked, so an edit touching that exact line may fail to apply (a safe failure).
+
+## Future Reconsideration
+An ML PII detector for free text; per-service custom patterns.
+
+---
+
+# Decision: D-33 Fail-closed Docker sandbox for validating AI-written code
+
+Date: 2026-10-04
+Status: Accepted
+Area: Security / Validation
+
+## Context
+Validation executes code written by an AI (patches and tests) — on the host in the MVP. A wrong or manipulated patch could read files, use the network or exhaust resources.
+
+## Options Considered
+- A. Keep host subprocesses (timeouts only).
+- B. A full virtual machine per validation — strong but slow and heavy.
+- C. A container per command / per staging instance with OS-level restrictions; selectable via `AION_SANDBOX`.
+
+## Decision
+C (`aion/validation/sandbox.py`, `sandbox/Dockerfile`, `scripts/build-sandbox.ps1`). `ValidationRunner` talks only to a `Sandbox` interface. `LocalSandbox` keeps the old behaviour; `DockerSandbox` runs every step with `--network none`, the source mounted **read-only** and copied into a tmpfs, a `--read-only` root filesystem, non-root `--user 1000:1000`, `--cap-drop ALL`, `--security-opt no-new-privileges`, `--memory 512m --cpus 1 --pids-limit 256`, and removes the container afterwards. Because there is no network, staging health checks and the request replay run **inside** the container (`docker exec` with a standard-library client). **Fail-closed**: if Docker is selected but unavailable, validation fails with a clear message; it never falls back to the host.
+
+## Reason
+Containers give meaningful isolation (filesystem, network, privileges, resources) with about a second of overhead per step — appropriate for running untrusted code on a developer machine or CI runner.
+
+## Trade-offs
+− Containers share the host kernel (weaker than a VM).
+− The image must contain the service's dependencies (here: matching the demo service); real deployments build one image per service.
+− The default remains `local` so the project runs without Docker; the documentation recommends `docker`.
+
+## Future Reconsideration
+gVisor/Firecracker for kernel-level isolation; per-service images built from each service's own Dockerfile; validation on a separate CI runner.
+
+---
+
+# Decision: D-34 Choose the AI provider in the dashboard, with encrypted API keys
+
+Date: 2026-10-05
+Status: Accepted (extends D-12)
+Area: AI / Security
+
+## Context
+Changing the model meant editing `backend/.env` and restarting. Users also want to plug in an API key for a hosted model (Claude, OpenAI, Groq, OpenRouter, Gemini…) or switch to a local model, without touching files.
+
+## Options Considered
+- A. Keep `.env` only.
+- B. Store provider settings and API keys in the database in plain text.
+- C. Store them in the database with the API key **encrypted** (Fernet), master key in `.env`; admin-only API; key never returned.
+
+## Decision
+C (`api/ai_config.py`, `secrets_store.py`, `ai/providers/factory.py`, `AiProviderCard.jsx`). Presets: none, Anthropic, OpenAI, Groq, OpenRouter, Gemini (OpenAI-compatible endpoint), Ollama, LM Studio, custom OpenAI-compatible, MCP connector. Resolution order: test override → dashboard (table `ai_provider_config`) → `.env`. The key is encrypted with `AION_SECRET_KEY` (Fernet = AES-CBC + HMAC), only its last 4 characters are ever shown or audited, it is never reused when switching provider, and saving without a master key fails (409) instead of storing plain text. "Test connection" sends a tiny structured request. The provider cache is invalidated on change, so new incidents use the new provider without a restart.
+
+## Trade-offs
+− Anyone with both `aion.db` and `.env` can decrypt the key (same as for any app-level encryption); a cloud KMS / OS keychain would be stronger.
+− Admins can point AION at any URL (custom endpoint) — acceptable for an admin-only setting.
+
+## Future Reconsideration
+OS keychain / Vault / KMS for the master key; per-service provider choice.
+
+---
+
+# Decision: D-35 MCP connector: external AI agents answer AION's model calls as tasks
+
+Date: 2026-10-05
+Status: Accepted
+Area: AI / Integration
+
+## Context
+Students often have access to a capable AI *app* (Claude Code, Claude Desktop, other MCP clients) but no API key. The Model Context Protocol (MCP) is the standard way for such apps to use external tools.
+
+## Options Considered
+- A. MCP *sampling* (the server asks the client's model to complete a prompt) — support varies widely across clients.
+- B. Give the agent tools to drive AION freely (re-run, approve…) — unsafe.
+- C. A **task bridge**: AION exposes an MCP server; when the provider is "MCP connector", every model call the pipeline makes (RCA, patch) becomes an `AITask` row with the exact system prompt, evidence and JSON schema; the agent lists, reads and answers tasks through MCP tools; the pipeline waits, then validates and grounds the answer as if it came from an API.
+
+## Decision
+C. `ai/providers/mcp_bridge.py` (`MCPBridgeProvider` — an `LLMProvider` that writes a task and polls for its answer, timeout `AION_MCP_TASK_TIMEOUT`, then the normal fallback), `api/agent.py` (REST endpoints authenticated with a separate **agent token**), `mcp_server.py` (stdio MCP server, official `mcp` SDK v2) with five tools: `aion_list_incidents`, `aion_get_incident`, `aion_list_pending_tasks`, `aion_get_task`, `aion_submit_task_result`. Answers are validated against the Pydantic schema **at submission** (422 with details, the task stays open so the agent can correct itself). **There is no tool to approve, reject, deploy, ingest or change settings**; the agent token is rejected by those endpoints. Audit actors: `ai:mcp-agent` (claim), `ai:<agent name>` (answer).
+
+## Reason
+Works with any MCP client that supports tools (the most widely supported MCP feature), reuses the entire existing safety chain unchanged (schema, grounding, policy, sandbox, validation, human approval), and keeps the agent strictly in the "analyst" role.
+
+## Trade-offs
+− Asynchronous: the pipeline waits until someone asks their AI app to process tasks (with a timeout and the usual fallback).
+− While waiting, the single worker is busy (other incidents queue).
+
+## Consequences
+Required a fix found by the MCP end-to-end test: the pipeline used to call the model **inside an open SQLite write transaction**. With a task bridge (which must write) that deadlocked; with any slow model it also blocked the log collector. The pipeline now commits before every model call.
+
+## Future Reconsideration
+Add MCP sampling when clients support it widely; streamable-HTTP transport for remote agents; MCP resources for logs/diffs.
+
+---
+
+# Decision: D-36 Rollback by revert commit (manual and automatic)
+
+Date: 2026-10-05
+Status: Accepted (extends D-22)
+Area: Deployment
+
+## Context
+Once a fix is in production there was no way back except a manual `git revert`. And if production failed verification after a deployment, AION only reported `deploy_failed` and left the unverified fix running.
+
+## Options Considered
+- A. `git reset --hard` the production branch to the previous commit — rewrites history, breaks the audit trail and anyone else's clone.
+- B. Redeploy the previous Deployment's commit (move the branch back) — same history problem.
+- C. **`git revert` of the fix commit** on the production branch: a new commit whose tree equals the pre-fix tree; the GitOps controller redeploys it; AION verifies production reports the new commit.
+
+## Decision
+C (`deploy/deployer.py::rollback`, `pipeline/orchestrator.py::run_rollback`, `POST /api/incidents/{id}/rollback`).
+- **Manual:** an approver can roll back a `resolved` (or `deploy_failed`) incident, with a comment; audited as `human:<name>`.
+- **Automatic** (`AION_AUTO_ROLLBACK=true` by default): if the fix was merged but post-deploy verification fails, AION immediately reverts it — `deploy_failed → rolling_back → rolled_back`, audited as `system:auto-rollback`. Restoring the version that was running before AION's change needs no new approval: it is the state humans had already accepted.
+- New states `rolling_back`, `rolled_back`; `rolled_back` is *open* (the original bug is back, new errors attach) and can be re-investigated or closed. Rollback verification checks the running commit only — replaying the incident requests would (correctly) fail again.
+- Preconditions mirror deployment: production checkout on the production branch, clean, fix commit present on it; a revert that does not apply cleanly is blocked with a clear error.
+
+## Trade-offs
+− If other commits changed the same lines after the fix, the revert conflicts and a human must resolve it.
+− Automatic rollback reverts on *any* verification failure, including a slow restart; the timeout (45 s) is configurable in code.
+
+## Future Reconsideration
+Canary deployments with metric-based automatic rollback.
+
+---
+
+# Decision: D-37 GitHub pull requests and Actions as an extra CI gate
+
+Date: 2026-10-05
+Status: Accepted (extends D-19, D-22)
+Area: CI/CD
+
+## Context
+AION validated fixes only with its local runner; teams review and test changes in pull requests on GitHub, with GitHub Actions as CI.
+
+## Options Considered
+- A. Keep local validation only.
+- B. Let GitHub merge the PR (merge/squash/rebase button or API) — creates a new commit that nobody validated, breaking "the approved commit is the deployed commit" (D-21, D-22).
+- C. Open a PR for the validated commit, use GitHub Actions on it as an **additional** gate, and deploy by **fast-forwarding** GitHub's `main` to the validated commit with a normal push; GitHub then marks the PR merged automatically.
+
+## Decision
+C (`integrations/github.py`, `integrations/github_flow.py`). After local validation: push `aion/incident-<id>-a<n>`, open a PR (root cause, validation table, "do not merge manually"). CI status = GitHub Actions workflow runs for the PR's head commit (Actions API; fine-grained tokens don't offer the Checks permission). With `AION_REQUIRE_GITHUB_CI=true` (default) approval **and** deployment are blocked until CI succeeds. Deployment pushes the commit to GitHub `main` first (non-force — rejected if `main` moved, which blocks the deployment), then the local production branch. Rollback pushes the revert commit too. A service is linked by `github_repo` at registration (or `AION_GITHUB_REPO`); accepted forms include `owner/name.git` and URLs. Token: fine-grained PAT limited to one repository (Contents, Pull requests, Workflows: read/write; Actions: read), passed to git as an HTTP header for one command only (never stored in the repo config) and redacted from every error message.
+
+## Reason
+Same artefact everywhere (local validation, PR CI, production all on one SHA), familiar developer workflow (PR + Actions), and two independent CI signals instead of one.
+
+## Trade-offs
+− The token appears in the local `git` process arguments during a push (local machine only).
+− Branch protection rules that forbid direct pushes to `main` would block deployment (by design: then GitHub, not AION, is the deployer).
+− CI status is refreshed lazily while someone views the incident (no webhook server yet).
+
+## Future Reconsideration
+GitHub App with webhooks instead of a PAT and polling; required status checks + merge queue.
+
+---
+
+# Decision: D-38 Notifications via the outbox pattern on the audit trail
+
+Date: 2026-10-05
+Status: Accepted
+Area: Operations
+
+## Context
+Approvers had to watch the dashboard to know a fix was waiting. Notifications must not slow down or break the incident workflow, and must not be lost on restart.
+
+## Options Considered
+- A. Send messages directly inside the pipeline / API handlers — a slow or failing webhook delays or fails the workflow; a crash between the state change and the send loses the message.
+- B. A message broker (Redis/RabbitMQ) — extra infrastructure.
+- C. **Outbox pattern**: state changes already write audit events in the same transaction; a background notifier reads audit events after a stored cursor, maps the interesting ones to messages and POSTs them.
+
+## Decision
+C (`notify.py`, `api/notifications.py`). Channels: Slack incoming webhook, Discord webhook, generic JSON webhook; per-channel event subscriptions (incident detected, awaiting approval, validation failed, deploy failed, resolved, rolled back, pipeline error); messages link to the incident (`AION_PUBLIC_URL`). Webhook URLs are secrets → Fernet-encrypted, shown only as scheme+host. Admin-only management, test-send, delivery log (`notification_deliveries`). On first start the cursor begins at the end of the trail (no flood of history); a failing channel is logged and never blocks others.
+
+## Trade-offs
+− At-most-once per event (no automatic retry of a failed delivery yet); up to ~3 s delay (poll interval).
+
+## Future Reconsideration
+Retries with backoff; e-mail; per-user subscriptions; escalation if approval waits too long.
+
+---
+
+# Decision: D-39 Incident metrics computed from recorded timestamps
+
+Date: 2026-10-05
+Status: Accepted
+Area: Operations / Evaluation
+
+## Context
+The project's claim is that AION shortens incident response; that needs measurable numbers, not estimates.
+
+## Decision
+`GET /api/insights` and the **Insights** page compute, per incident, from recorded data only: **MTTD** (first error log line → incident opened), **time to validated fix** (opened → first `awaiting_approval`), **human decision time** (`awaiting_approval` → `approved`), **deploy + verify** (`approved` → `resolved`) and **MTTR** (first error → `resolved`), using the first time each status appears in the audit trail; plus outcome counts (patch strategies and statuses, validation runs, GitHub CI results, analyzers, rollbacks). Medians are shown with means (robust to outliers).
+
+## Trade-offs
+− Demo incidents are short and scripted; real-world numbers require real usage. Human decision time includes however long the reviewer took to look.

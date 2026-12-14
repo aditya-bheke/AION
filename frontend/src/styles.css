@@ -215,3 +215,32 @@ h4 { margin: 16px 0 6px; font-size: 13px; text-transform: uppercase; letter-spac
 .spinner { width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
   display: inline-block; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---- sign-in & user ---- */
+.center { display: grid; place-items: center; min-height: 60vh; }
+.login-wrap { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
+.login-card { width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: 12px; }
+.login-brand { font-size: 22px; }
+.login-card label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.login-card input { padding: 9px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface);
+  color: var(--text); font: inherit; }
+.user-pill { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.user-pill b { color: var(--text); }
+
+/* ---- AI provider card ---- */
+.ai-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 8px 0 12px; }
+.ai-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.ai-form input, .ai-form select { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); font: inherit; }
+.mcp-help { background: var(--surface-2); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+.mcp-help p { margin: 4px 0; }
+.ok-text { color: var(--good); }
+
+/* ---- insights & notifications ---- */
+.kpis.wrap { flex-wrap: wrap; margin-bottom: 16px; }
+.kpi.metric { min-width: 150px; text-align: left; padding: 10px 14px; }
+.kpi.metric small { display: block; font-size: 11px; }
+.channel-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.btn-row.inline { margin: 0 0 0 auto; }
+.channel-form { margin-top: 12px; }
+.checks { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 4px 0 12px; font-size: 13px; }

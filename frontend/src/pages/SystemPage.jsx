@@ -1,6 +1,8 @@
 import { api } from "../api.js";
 import { fmtTime, usePolling } from "../hooks.js";
 import { Card, Sha } from "../components/common.jsx";
+import AiProviderCard from "../components/AiProviderCard.jsx";
+import NotificationsCard from "../components/NotificationsCard.jsx";
 
 export default function SystemPage({ system }) {
   const { data: deployments } = usePolling(api.deployments, 5000);
@@ -9,27 +11,22 @@ export default function SystemPage({ system }) {
     <>
       <div className="page-head"><h1>System</h1></div>
       <div className="grid-2">
-        <Card title="AI provider">
-          <div className="kv">
-            <span>Mode</span><b>{system.llm.mode}</b>
-            <span>Provider</span><span>{system.llm.provider || "—"}</span>
-            <span>Configured as</span><code>{system.llm.kind}</code>
-          </div>
-          {system.llm.error && <p className="error">{system.llm.error}</p>}
-          {!system.llm.provider && (
-            <p className="muted small">
-              Without an LLM, AION uses the deterministic analyzer (correlation-ranked root cause) and proposes a
-              revert of the suspected commit. Configure <code>ANTHROPIC_API_KEY</code> or an OpenAI-compatible endpoint
-              in <code>backend/.env</code> to enable AI analysis and AI-written fixes.
-            </p>
-          )}
-        </Card>
+        <AiProviderCard />
+        <NotificationsCard />
         <Card title="Incident detection">
           <div className="kv">
             <span>Window</span><span>{system.detection.window_seconds}s</span>
             <span>Minimum errors in window</span><span>{system.detection.min_count}</span>
             <span>Baseline period</span><span>{system.detection.baseline_seconds}s</span>
             <span>Spike ratio</span><span>{system.detection.spike_ratio}×</span>
+          </div>
+        </Card>
+        <Card title="Security">
+          <div className="kv">
+            <span>Approvals required</span><span>{system.security.required_approvals}{system.security.required_approvals > 1 ? " (two-person rule)" : ""}</span>
+            <span>Validation sandbox</span><span>{system.security.sandbox === "docker" ? "Docker (isolated)" : "local subprocess (not isolated)"}</span>
+            <span>Prompt redaction</span><span>{system.security.redact_prompts ? "on" : "off"}</span>
+            <span>Service token</span><span>{system.security.service_token_configured ? "configured" : "missing — log ingest disabled"}</span>
           </div>
         </Card>
         <Card title="Pipeline">
