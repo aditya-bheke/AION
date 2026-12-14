@@ -152,8 +152,8 @@ const details = [
   info('Team Members:', '', { keepNext: true }),
   new Paragraph({ spacing: { after: 0 }, keepNext: true, children: [] }),
   teamTable,
-  info('Sponsorship details, if any (Name, External Guide name and Designation with Signature, e-Mail ID):', 'Not Applicable', { before: 360 }),
-  info('Internal Guide Name (with signature of approval):', 'Prof. Anamika Jain'),
+  info('Sponsorship details, if any (Name, External Guide name and Designation with Signature, e-Mail ID):', 'Source Tech, Pune (non-financial technical support; letter dated 15 October 2026). External guide: Mr. Gokul Subhash Ghate, Technical Lead, Source Tech. Company e-mail: sandeshwadile@sourcetech.co.in', { before: 360 }),
+  info('Internal Guide Name (with signature of approval):', 'Dr. Yogesh Bahendwar'),
   info('Type of Project:', 'Software / Application-Based Project', { keepNext: true }),
   new Paragraph({ indent: { left: 720 }, spacing: { before: 60 }, children: [new TextRun({ text: 'AI-Powered Incident Detection, Root-Cause Analysis and Remediation Platform', size: 28, italics: true })] }),
 ];
@@ -453,8 +453,10 @@ const refs = [
 ];
 const noBorder = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
 const noBorders = { top: noBorder, bottom: noBorder, left: noBorder, right: noBorder };
-const signCell = text => new TableCell({ width: { size: 3120, type: WidthType.DXA }, borders: noBorders,
-  children: [new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text, bold: true })] })] });
+const signCell = (text, names) => new TableCell({ width: { size: 3120, type: WidthType.DXA }, borders: noBorders,
+  verticalAlign: VerticalAlign.BOTTOM,
+  children: [...names.map(n => new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text: n })] })),
+    new Paragraph({ alignment: AlignmentType.CENTER, children: [new TextRun({ text, bold: true })] })] });
 const closing = [
   h1('PROBABLE DATE OF COMPLETION'),
   new Paragraph({ indent: { left: 450 }, spacing: { before: 120, after: 80 }, children: [new TextRun({ text: 'Academic Year 2026–27', bold: true, size: 28 })] }),
@@ -468,7 +470,7 @@ const closing = [
   new Paragraph({ spacing: { before: 1200 }, keepNext: true, children: [] }),
   new Table({ width: { size: 9360, type: WidthType.DXA }, columnWidths: [3120, 3120, 3120],
     borders: { top: noBorder, bottom: noBorder, left: noBorder, right: noBorder, insideHorizontal: noBorder, insideVertical: noBorder },
-    rows: [new TableRow({ cantSplit: true, children: [signCell('Name & Sign of Student'), signCell('Name & Sign of Guide'), signCell('Name & Sign of HoD')] })] }),
+    rows: [new TableRow({ cantSplit: true, children: [signCell('Name & Sign of Student', ['Aditya Bheke', 'Harshal Bhogawade', 'Malhar Bhoi']), signCell('Name & Sign of Guide', ['Dr. Yogesh Bahendwar']), signCell('Name & Sign of HoD', ['Dr. Pankaj Agarkar'])] })] }),
 ];
 
 // ---------------------------------------------------------------- document

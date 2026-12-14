@@ -11,7 +11,8 @@ Every document is here as a PDF (to print) and in its editable format.
 | 3 | Speaker script | `3_Speaker_Script.pdf` | `3_Speaker_Script.docx` | 2 | Lines and timing per slide |
 | 4 | Stage I report | `4_Stage1_Report.pdf` | `4_Stage1_Report.docx` | 51 | Signatures: guide, HOD, Principal; attach the plagiarism report after Appendix C |
 | 5 | Work book (print copy, with proposal as Annexure IX) | `5_Work_Book_PRINT.pdf` | — | 92 | Print this one; guide's signatures |
-| 5 | Work book: pages to reprint after adding the guide's name | `5_Work_Book_REPRINT_guide_name_pages.pdf` | — | 10 | Printed pages 15, 18, 21, 22, 23, 27, 30, 33, 36, 37 |
+| 5 | Work book: every page changed since the first print (guide, coordinator and HOD names) | `5_Work_Book_REPRINT_pages.pdf` | — | 11 | Work book printed pages 15, 18, 21, 22, 23, 27, 30, 33, 36, 37 + synopsis (Annexure IX) page 18 |
+| 5 | Work book: only the pages changed by the coordinator/HOD names (if the guide-name pages are already reprinted) | `5_Work_Book_REPRINT_HOD_coordinator_only.pdf` | — | 3 | Work book printed pages 23, 37 + synopsis page 18 |
 | 5 | Work book only | `5_Work_Book.pdf` | `5_Work_Book.docx` | 73 | Same work book without the attached proposal |
 | — | Research paper (optional) | `Extra_Research_Paper.pdf` | `Extra_Research_Paper.docx`, `Extra_Research_Paper_LaTeX_Overleaf.zip` | 11 | |
 | — | Synopsis (optional) | `Extra_Synopsis.pdf` | `Extra_Synopsis.docx` | 18 | |
