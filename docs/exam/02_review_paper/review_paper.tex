@@ -1,0 +1,266 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{pifont}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc,backgrounds}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\cmark}{\ding{51}}
+\newcommand{\pmark}{$\circ$}
+\newcommand{\xmark}{--}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+
+\newcommand{\authcol}[2]{%
+\begin{tabular}[t]{@{}c@{}}
+{\normalsize #1}\\[1pt]
+\textit{Dept. of Computer Engineering}\\
+\textit{Ajeenkya D Y Patil}\\
+\textit{School of Engineering}\\
+Pune, India\\
+#2
+\end{tabular}}
+
+\begin{document}
+
+\title{Large Language Models for Incident Management in Software Operations: A Review from Log Analysis to Validated Remediation}
+
+\author{\small
+\begin{tabular}{@{}c@{\hspace{16em}}c@{}}
+\authcol{Aditya Bheke}{aditya.bheke@dypic.in} &
+\authcol{Harshal Bhogawade}{harshal.bhogawade@dypic.in} \\
+\noalign{\vspace{12pt}}
+\authcol{Malhar Bhoi}{malhar.bhoi@dypic.in} &
+\authcol{Dr. Yogesh Bahendwar}{yogesh.bahendwar@dypic.in}
+\end{tabular}}
+
+\maketitle
+
+\begin{abstract}
+When a fault reaches production, engineers must notice it among large volumes of logs, find its cause, write and test a fix, and release it safely, usually under time pressure. Research in AIOps has automated each of these activities separately, and large language models (LLMs) have recently been applied to log analysis, root-cause analysis (RCA) and automated program repair (APR). This paper reviews 33 representative publications from 2005 to 2026 along the incident life cycle. We organise them into a taxonomy of five stages: log parsing and anomaly detection, AIOps incident management and RCA, change analysis, LLM-based program repair, and grounding with human oversight. For each stage we compare the techniques, data, reported results and limitations. The review shows a clear progression from statistical and deep-learning detectors towards LLM-based diagnosis and repair agents, but also that the stages remain disconnected: diagnosis systems stop at an explanation, while repair systems start from a benchmark issue and never observe production or control how a fix is released. We identify seven open challenges, among them end-to-end integration, grounding of LLM claims, validation of AI-generated fixes against production behaviour, human accountability, confidentiality of logs, evaluation benchmarks and cost. Finally, we outline the requirements for a closed-loop, human-gated framework that addresses them.
+\end{abstract}
+
+\begin{IEEEkeywords}
+AIOps, incident management, log analysis, anomaly detection, root-cause analysis, large language models, automated program repair, human-in-the-loop, survey
+\end{IEEEkeywords}
+
+%====================================================================
+\section{Introduction}
+Modern software services change constantly, and every release can introduce a fault. A typical incident passes through four stages: \emph{detection}, when monitors or users notice abnormal behaviour; \emph{triage}, when the incident is assigned to a team; \emph{diagnosis}, when engineers identify the root cause; and \emph{mitigation}, when the service is restored~\cite{chen2024rcacopilot}. A two-year study of incident management at Microsoft found that diagnosis depends heavily on expert knowledge and argued for intelligent automation across the whole life cycle~\cite{chen2020icm}.
+
+AIOps, the application of artificial intelligence to IT operations, has produced a large body of work on failure management~\cite{notaro2021survey}. Since 2023, LLMs have changed the field again: they can explain failures in natural language~\cite{ahmed2023recommending,chen2024rcacopilot}, parse and analyse logs~\cite{jiang2024lilac,ma2026llm4log}, and generate code fixes~\cite{xia2023apr,zhang2024slr}. Surveys exist for individual areas, such as log analysis~\cite{he2021survey,ma2026llm4log}, failure management~\cite{notaro2021survey}, AIOps with LLMs~\cite{zhang2026aiopsllm}, multi-service RCA~\cite{soldani2022survey} and LLM-based APR~\cite{zhang2024slr}. What is missing is a view across these areas that asks how far the full path from a production log line to a safely deployed fix can be automated.
+
+This review provides that view. Its contributions are:
+\begin{itemize}
+\item a taxonomy of 33 representative works organised along the incident life cycle (Section~\ref{sec:tax});
+\item comparison tables of techniques, data, results and limitations for each stage (Sections~\ref{sec:logs}--\ref{sec:apr});
+\item a stage-coverage analysis showing where current work stops (Section~\ref{sec:compare});
+\item seven open challenges and the requirements they imply for an end-to-end, human-gated system (Sections~\ref{sec:challenges} and~\ref{sec:direction}).
+\end{itemize}
+
+%====================================================================
+\section{Review Methodology}
+\label{sec:method}
+We searched the ACM Digital Library, IEEE Xplore, arXiv and Google Scholar with combinations of the terms \emph{log parsing}, \emph{log anomaly detection}, \emph{AIOps}, \emph{incident management}, \emph{root cause analysis}, \emph{fix-inducing change}, \emph{automated program repair}, \emph{large language model} and \emph{software engineering agent}. A work was included if it (i) addresses at least one stage of the incident life cycle, (ii) was published in a peer-reviewed venue or is a widely cited preprint, and (iii) reports a technique, a benchmark, a deployment study or a survey. Surveys were included to anchor each area. The selection spans 2005 to 2026 and contains 33 works. Every bibliographic entry was checked against the publisher or arXiv record; two preprints whose venue could not be confirmed (LogBERT and LAnoBERT) are cited by their arXiv identifiers.
+
+%====================================================================
+\section{Taxonomy}
+\label{sec:tax}
+Fig.~\ref{fig:tax} maps the selected works onto the incident life cycle. Stages S1--S4 follow the technical flow from raw logs to a fix; stage S5 concerns the controls that make AI output trustworthy enough to act on. Most works address exactly one stage.
+
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[font=\sffamily\small,
+  st/.style={draw, rounded corners=3pt, line width=0.7pt, minimum width=3.6cm, minimum height=1.0cm, align=center, fill=gray!12},
+  wk/.style={draw, rounded corners=2pt, line width=0.4pt, text width=3.4cm, align=left, font=\sffamily\footnotesize, inner sep=4pt},
+  arr/.style={-{Stealth[length=2.4mm]}, line width=0.7pt}]
+\node[st] (s1) at (0,0) {\textbf{S1 Log analysis}\\ \scriptsize parsing, anomaly detection};
+\node[st] (s2) at (4.3,0) {\textbf{S2 Incident mgmt. \& RCA}\\ \scriptsize AIOps, LLM diagnosis};
+\node[st] (s3) at (8.6,0) {\textbf{S3 Change analysis}\\ \scriptsize fix-inducing changes};
+\node[st] (s4) at (12.9,0) {\textbf{S4 Program repair}\\ \scriptsize LLM APR, SE agents};
+\node[st, fill=gray!30] (s5) at (17.2,0) {\textbf{S5 Grounding \& oversight}\\ \scriptsize RAG, human control};
+\foreach \a/\b in {s1/s2,s2/s3,s3/s4,s4/s5} \draw[arr] (\a)--(\b);
+\node[wk, below=0.35cm of s1] {Parsing: Drain, LILAC\\ Detection: DeepLog, LogAnomaly, NeuralLog, LogBERT, LAnoBERT, LogBERT in industry\\ Data \& surveys: Loghub, He~\emph{et al.}, LLM4Log};
+\node[wk, below=0.35cm of s2] {Surveys: Notaro~\emph{et al.}, Zhang~\emph{et al.}, Soldani \& Brogi\\ Practice: incident management at Microsoft\\ LLM RCA: Ahmed~\emph{et al.}, RCACopilot, LLM agents for RCA\\ Service RCA: MicroRCA, AutoMAP, Wittkopp~\emph{et al.}};
+\node[wk, below=0.35cm of s3] {SZZ: linking version history to bug reports to find fix-inducing changes};
+\node[wk, below=0.35cm of s4] {Review: Le Goues~\emph{et al.}\\ LLM APR: AlphaRepair, Xia~\emph{et al.}, Zhang~\emph{et al.}\\ Agents: RepairAgent, AutoCodeRover, SWE-agent\\ Benchmark: SWE-bench\\ Feedback: Kulsum~\emph{et al.}};
+\node[wk, below=0.35cm of s5] {Retrieval-augmented generation\\ LLMs with cloud-native observability (risks of hallucination and unsafe remediation)};
+\end{tikzpicture}}
+\caption{Taxonomy of the reviewed works along the incident life cycle. Arrows show the direction of the technical flow from production logs to a deployed fix.}
+\label{fig:tax}
+\end{figure*}
+
+%====================================================================
+\section{S1: Log Parsing and Anomaly Detection}
+\label{sec:logs}
+\subsection{Surveys and Data}
+He \emph{et al.}~\cite{he2021survey} reviewed 158 publications on automated log analysis, covering the pipeline from logging practice through parsing, anomaly detection, failure prediction and diagnosis. Loghub~\cite{zhu2023loghub} provides a large collection of system log datasets from distributed systems, supercomputers, operating systems and server applications, which has enabled systematic benchmarking. The LLM4Log review~\cite{ma2026llm4log} surveys LLM-based log analysis and highlights log drift, long-tail events, hallucination and the context, cost and latency limits of LLMs.
+
+\subsection{Log Parsing}
+Parsing turns free-text messages into structured templates. Drain~\cite{he2017drain} parses logs online with a fixed-depth tree whose internal nodes encode message length and leading tokens. LILAC~\cite{jiang2024lilac} uses an LLM with in-context learning and an adaptive parsing cache that stores previously parsed templates, which improves accuracy while sharply reducing the number of LLM queries.
+
+\subsection{Anomaly Detection}
+DeepLog~\cite{du2017deeplog} learns normal sequences of log keys with an LSTM and flags deviations; LogAnomaly~\cite{meng2019loganomaly} detects both sequential and quantitative anomalies. Because parsing errors propagate into detectors, NeuralLog~\cite{le2021neurallog} skips parsing, embeds raw messages semantically and classifies them with a Transformer. LogBERT~\cite{guo2021logbert} and LAnoBERT~\cite{lee2023lanobert} train BERT models in a self-supervised way on normal logs. De la Cruz Cabello \emph{et al.}~\cite{delacruz2026loganomaly} report a real-world deployment in which a locally run LogBERT model detects anomalous system-log sequences, chosen partly because data could not leave the organisation.
+
+\begin{table}[t]
+\centering
+\caption{Log parsing and anomaly detection}
+\label{tab:logs}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}\begin{tabular}{@{}L{2.05cm}L{0.62cm}L{2.85cm}L{2.2cm}@{}}
+\toprule
+Work & Year & Technique & Limitation for incidents \\
+\midrule
+Drain~\cite{he2017drain} & 2017 & Online parsing with a fixed-depth tree & Parsing only \\
+LILAC~\cite{jiang2024lilac} & 2024 & LLM parsing with an adaptive cache & Parsing only \\
+DeepLog~\cite{du2017deeplog} & 2017 & LSTM over log-key sequences & Needs normal logs; no cause \\
+LogAnomaly~\cite{meng2019loganomaly} & 2019 & Sequential and quantitative anomalies & Detection only \\
+NeuralLog~\cite{le2021neurallog} & 2021 & Transformer on raw messages, no parsing & Detection only \\
+LogBERT~\cite{guo2021logbert} & 2021 & Self-supervised BERT on normal logs & Detection only \\
+LAnoBERT~\cite{lee2023lanobert} & 2023 & BERT masked language model & Detection only \\
+De la Cruz~\cite{delacruz2026loganomaly} & 2026 & Locally deployed LogBERT on syslog & No root cause or fix \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Observations}
+Table~\ref{tab:logs} shows that log analysis has moved from heuristics to deep learning and, recently, to LLMs. These methods answer \emph{whether} something is wrong. They do not identify which change caused the problem, and their output is an alert rather than an action.
+
+%====================================================================
+\section{S2--S3: Incident Management, RCA and Change Analysis}
+\label{sec:rca}
+\subsection{Surveys and Practice}
+Notaro \emph{et al.}~\cite{notaro2021survey} organise AIOps failure-management methods into prevention, detection, diagnosis and remediation. Zhang \emph{et al.}~\cite{zhang2026aiopsllm} survey how LLMs are changing AIOps tasks and note that their limits and the evaluation of LLM-based methods are not yet well understood. Soldani and Brogi~\cite{soldani2022survey} survey anomaly detection and failure RCA in multi-service cloud applications. Chen \emph{et al.}~\cite{chen2020icm} describe two years of incident-management practice at Microsoft and an AIOps framework for it.
+
+\subsection{Service-Level RCA}
+MicroRCA~\cite{wu2020microrca} localises the root cause of performance issues in microservices from metrics and an attributed dependency graph, and AutoMAP~\cite{ma2020automap} diagnoses web applications automatically from service correlations. Wittkopp \emph{et al.}~\cite{wittkopp2023progressing} argue for progressing from anomaly detection to automated log labelling and RCA. These methods point at a faulty service, not at the code change inside it.
+
+\subsection{LLM-Based Incident RCA}
+Ahmed \emph{et al.}~\cite{ahmed2023recommending} evaluated GPT-3.x models on more than 40,000 Microsoft incidents for recommending root causes and mitigation steps from the incident title and summary, including a human evaluation with incident owners. RCACopilot~\cite{chen2024rcacopilot} goes further: engineers build an \emph{incident handler} for each alert type that collects diagnostic data from several sources; an LLM summarises the data, similar past incidents are retrieved by embedding-based nearest-neighbour search, and chain-of-thought prompting predicts a root-cause category with an explanation. On 653 incidents from Microsoft's Transport service it reached a Micro-F1 of 0.766 and a Macro-F1 of 0.533 with GPT-4, far above a fine-tuned GPT-3.5 baseline (0.103 and 0.144). Roy \emph{et al.}~\cite{roy2024exploring} explore LLM-based agents that use tools to collect diagnostic information for RCA. A 2025 study~\cite{integrating2025llmobs} integrates LLMs with cloud-native observability for RCA and remediation and highlights hallucinated root causes, telemetry that exceeds the model's context, and remediation without safety checks.
+
+\subsection{Change Analysis}
+The SZZ approach of \'Sliwerski \emph{et al.}~\cite{sliwerski2005changes} links version history to bug reports to identify the changes that induced later fixes. It works offline, after a fix exists; an incident-response system must instead rank suspect changes \emph{before} any fix is written, and explain the ranking to an engineer.
+
+\begin{table}[t]
+\centering
+\caption{Incident management, RCA and change analysis}
+\label{tab:rca}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}\begin{tabular}{@{}L{2.05cm}L{0.62cm}L{2.85cm}L{2.2cm}@{}}
+\toprule
+Work & Year & Technique and data & Limitation \\
+\midrule
+Chen~\cite{chen2020icm} & 2020 & Two-year incident study, Microsoft & No code repair \\
+MicroRCA~\cite{wu2020microrca} & 2020 & Metrics and attributed graph & Service level only \\
+AutoMAP~\cite{ma2020automap} & 2020 & Service correlation analysis & Service level only \\
+Ahmed~\cite{ahmed2023recommending} & 2023 & GPT-3.x, 40,000+ incidents & Incident text only \\
+Wittkopp~\cite{wittkopp2023progressing} & 2023 & Log labelling towards RCA & Early stage \\
+RCACopilot~\cite{chen2024rcacopilot} & 2024 & Handlers + GPT-4; 653 incidents, Micro-F1 0.766 & Category only; no fix \\
+Roy~\cite{roy2024exploring} & 2024 & LLM agents for RCA & Diagnosis only \\
+LLM+obs.~\cite{integrating2025llmobs} & 2025 & LLMs with cloud observability & Safety risks noted \\
+SZZ~\cite{sliwerski2005changes} & 2005 & Version history and bug reports & Offline, after a fix \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%====================================================================
+\section{S4: Automated Program Repair and LLM Agents}
+\label{sec:apr}
+Le Goues \emph{et al.}~\cite{legoues2019apr} review search-, semantics- and learning-based APR, in which tests act as the specification of correct behaviour. AlphaRepair~\cite{xia2022alpharepair} showed that pre-trained code models can repair bugs zero-shot, without training on bug-fix pairs, and Xia \emph{et al.}~\cite{xia2023apr} found across nine models and five datasets that larger pre-trained models outperform earlier repair tools. Zhang \emph{et al.}~\cite{zhang2024slr} review the rapidly growing literature on LLM-based APR.
+
+Repair has since moved to autonomous agents. RepairAgent~\cite{bouzenia2025repairagent} gathers information, proposes fixes and validates them with tools, repairing 164 Defects4J bugs at a cost of roughly 270K tokens per bug. AutoCodeRover~\cite{zhang2024autocoderover} combines program-structure-aware code search with LLMs to resolve GitHub issues, and SWE-agent~\cite{yang2024sweagent} designs agent--computer interfaces for software engineering. SWE-bench~\cite{jimenez2024swebench} evaluates such systems on 2,294 real GitHub issues from 12 Python repositories. Kulsum \emph{et al.}~\cite{kulsum2024vrpilot} show that reasoning and patch-validation feedback improve LLM-generated vulnerability fixes.
+
+\begin{table}[t]
+\centering
+\caption{Automated program repair and LLM agents}
+\label{tab:apr}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}\begin{tabular}{@{}L{2.4cm}L{0.62cm}L{2.7cm}L{2.0cm}@{}}
+\toprule
+Work & Year & Technique and data & Limitation \\
+\midrule
+Le Goues~\cite{legoues2019apr} & 2019 & Review of APR families & Overview \\
+AlphaRepair~\cite{xia2022alpharepair} & 2022 & Zero-shot repair with code models & Benchmark bugs \\
+Xia~\cite{xia2023apr} & 2023 & 9 models, 5 datasets & Benchmark bugs \\
+Zhang~\cite{zhang2024slr} & 2024 & Review of LLM-based APR & Review \\
+RepairAgent~\cite{bouzenia2025repairagent} & 2025 & Agent with tools; 164 Defects4J bugs & $\approx$270K tokens per bug \\
+AutoCodeRover~\cite{zhang2024autocoderover} & 2024 & Structure-aware code search + LLM & Issue-driven \\
+SWE-agent~\cite{yang2024sweagent} & 2024 & Agent--computer interface & Issue-driven \\
+SWE-bench~\cite{jimenez2024swebench} & 2024 & 2,294 GitHub issues, 12 repositories & No production signal \\
+Kulsum~\cite{kulsum2024vrpilot} & 2024 & Reasoning and validation feedback & Vulnerabilities only \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:apr} shows that repair research starts from an issue description or a failing test and ends with a candidate patch evaluated on a benchmark. None of these systems observes production telemetry, correlates a failure with a deployment, replays the failing production requests, or decides how the patch is released.
+
+%====================================================================
+\section{S5: Grounding and Human Oversight}
+\label{sec:ground}
+Retrieval-augmented generation~\cite{lewis2020rag} conditions a generator on retrieved passages to make its output more specific and factual, and RCACopilot~\cite{chen2024rcacopilot} shows that giving an LLM incident-specific diagnostic data and similar past incidents raises RCA accuracy substantially. Grounding, however, does not guarantee correctness: the risks reported for LLM-based remediation~\cite{integrating2025llmobs}, including hallucinated causes and unsafe automated actions, mean that AI output needs mechanical checks and a human decision before it changes production. Human oversight is a recurring theme in incident-management practice~\cite{chen2020icm,ahmed2023recommending}, yet few systems enforce it structurally.
+
+%====================================================================
+\section{Comparative Analysis}
+\label{sec:compare}
+Table~\ref{tab:cover} summarises which stages representative works cover. Three trends stand out. First, techniques have moved from heuristics (Drain, SZZ) through deep learning (DeepLog, NeuralLog, LogBERT) to LLMs and agents (LILAC, RCACopilot, RepairAgent). Second, LLMs have extended automation from detection towards diagnosis and repair. Third, the stages remain disconnected: no reviewed work goes from a production log to a validated fix and a controlled release.
+
+\begin{table}[t]
+\centering
+\caption{Stage coverage (\cmark{} covered, \pmark{} partial, \xmark{} not covered)}
+\label{tab:cover}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Work & Detect & Correlate & RCA & Repair & Validate & Gate \\
+\midrule
+DeepLog, NeuralLog~\cite{du2017deeplog,le2021neurallog} & \cmark & \xmark & \xmark & \xmark & \xmark & \xmark \\
+LogBERT, LAnoBERT~\cite{guo2021logbert,lee2023lanobert} & \cmark & \xmark & \xmark & \xmark & \xmark & \xmark \\
+MicroRCA, AutoMAP~\cite{wu2020microrca,ma2020automap} & \pmark & \xmark & \cmark & \xmark & \xmark & \xmark \\
+Ahmed, RCACopilot~\cite{ahmed2023recommending,chen2024rcacopilot} & \xmark & \xmark & \cmark & \xmark & \xmark & \xmark \\
+SZZ~\cite{sliwerski2005changes} & \xmark & \cmark & \xmark & \xmark & \xmark & \xmark \\
+AlphaRepair, LLM-APR~\cite{xia2022alpharepair,xia2023apr} & \xmark & \xmark & \xmark & \cmark & \pmark & \xmark \\
+RepairAgent, AutoCodeRover~\cite{bouzenia2025repairagent,zhang2024autocoderover} & \xmark & \xmark & \pmark & \cmark & \cmark & \xmark \\
+\bottomrule
+\end{tabular}}
+\vspace{2pt}
+
+\raggedright\scriptsize Detect: from production logs; Correlate: with commits and deployments; Validate: before release; Gate: enforced human approval for production.
+\end{table}
+
+%====================================================================
+\section{Open Challenges}
+\label{sec:challenges}
+\begin{enumerate}
+\item \textbf{End-to-end integration.} Detection, diagnosis and repair are developed and evaluated separately (Table~\ref{tab:cover}); hand-offs between them remain manual.
+\item \textbf{Linking incidents to code changes.} Service-level RCA~\cite{wu2020microrca,ma2020automap} and category-level LLM RCA~\cite{chen2024rcacopilot} do not name the responsible commit, while SZZ~\cite{sliwerski2005changes} works only after the fact.
+\item \textbf{Grounding of LLM claims.} Hallucinated root causes are a documented risk~\cite{integrating2025llmobs,ma2026llm4log}; outputs need to be checkable against the evidence the model was given.
+\item \textbf{Validation against production behaviour.} Repair systems validate against benchmark tests~\cite{bouzenia2025repairagent,jimenez2024swebench}; an incident fix must also be shown to resolve the failing production requests without breaking others.
+\item \textbf{Human accountability.} Automated remediation without safety checks is risky~\cite{integrating2025llmobs}; approval should be enforced by the system and tied to exactly what was validated.
+\item \textbf{Confidentiality and cost.} Logs may contain sensitive data, which motivates local models~\cite{delacruz2026loganomaly}; LLM cost and latency remain significant~\cite{ma2026llm4log}, e.g.\ about 270K tokens per bug for an agent~\cite{bouzenia2025repairagent}.
+\item \textbf{Evaluation.} Benchmarks are either detection datasets~\cite{zhu2023loghub}, incident corpora that are not public~\cite{ahmed2023recommending,chen2024rcacopilot}, or issue-driven repair benchmarks~\cite{jimenez2024swebench}; there is no benchmark for resolving an incident end to end.
+\end{enumerate}
+
+%====================================================================
+\section{Towards a Closed-Loop, Human-Gated Framework}
+\label{sec:direction}
+The challenges above imply a set of requirements for an end-to-end incident-resolution system: (R1) detect incidents from production logs with an explainable rule; (R2) rank suspect commits using version history and deployment timing, with a reason for each rank; (R3) give the LLM a bounded evidence pack whose items it must cite, and check every claim; (R4) generate fixes on isolated branches under a policy that forbids editing tests or build files; (R5) validate fixes with the existing tests, a staging deployment and a replay of the failing requests; (R6) deploy only after a human approves the exact validated commit; and (R7) record every automated and human action in an audit trail. Our ongoing project, AION (Autonomous Incident Observation \& Navigation), is a prototype built on these requirements; its design and evaluation will be reported separately.
+
+%====================================================================
+\section{Conclusion}
+This review examined 33 works on log analysis, incident management and RCA, change analysis, program repair and grounding. LLMs have pushed automation from detecting incidents towards explaining and fixing them, and agent-based repair can now resolve a substantial share of real issues. However, each line of work stops at its own boundary: diagnosis systems end with an explanation, and repair systems begin with a benchmark issue and end with a patch. Closing the loop from a production log to a safely deployed fix requires explainable change correlation, verifiable grounding, validation against production behaviour and an enforced human decision. These are the directions we consider most important for future research.
+
+\section*{Acknowledgment}
+The authors thank the Department of Computer Engineering, Ajeenkya D Y Patil School of Engineering, Pune, for its support.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
